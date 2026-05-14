@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: ShareChat Trending Tags API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: trends
+    description: Trending tags operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,111 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /trends:
+    get:
+      operationId: getTrends
+      tags: [trends]
+      summary: Get trending tags
+      description: Returns real-time trending tags for India, ranked by heat score. Fetches fresh data from news API + AI ranking pipeline.
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [hi, en, both]
+            default: both
+          description: Language for tag content - hi (Hindi), en (English), both
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 15
+          description: Number of trending tags to return
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Filter by category (sports, entertainment, politics, etc.)
+      responses:
+        "200":
+          description: List of trending tags
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrendsResponse"
+        "500":
+          description: Error fetching trends
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /trends/detail:
+    get:
+      operationId: getTrendDetail
+      tags: [trends]
+      summary: Get trend detail
+      description: Returns detailed information about a specific trending tag including related articles
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Trend ID
+        - name: lang
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [hi, en, both]
+            default: both
+      responses:
+        "200":
+          description: Trend detail with articles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrendDetail"
+        "404":
+          description: Trend not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /trends/categories:
+    get:
+      operationId: getTrendCategories
+      tags: [trends]
+      summary: Get trend categories
+      description: Returns all available categories with counts of trending tags
+      responses:
+        "200":
+          description: List of categories
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CategoriesResponse"
+
+  /trends/summary:
+    get:
+      operationId: getTrendsSummary
+      tags: [trends]
+      summary: Get trends summary
+      description: Returns a high-level summary of the trending landscape
+      responses:
+        "200":
+          description: Trending summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrendsSummary"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +141,179 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    TrendingTag:
+      type: object
+      required:
+        - id
+        - tagHi
+        - tagEn
+        - descriptionHi
+        - descriptionEn
+        - category
+        - categoryHi
+        - heatScore
+        - rank
+        - sources
+        - fetchedAt
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the trend
+        tagHi:
+          type: string
+          description: Hashtag in Hindi (e.g. #भारतVsऑस्ट्रेलिया)
+        tagEn:
+          type: string
+          description: Hashtag in English (e.g. #IndiaVsAustralia)
+        descriptionHi:
+          type: string
+          description: Short human-readable description in Hindi
+        descriptionEn:
+          type: string
+          description: Short human-readable description in English
+        category:
+          type: string
+          description: Category slug (sports, entertainment, politics, business, technology, religion, weather, crime)
+        categoryHi:
+          type: string
+          description: Category label in Hindi
+        heatScore:
+          type: number
+          description: Trend heat score 0-100
+        rank:
+          type: integer
+          description: Rank position (1 = hottest)
+        sources:
+          type: array
+          items:
+            type: string
+          description: Signal sources (news, social, search)
+        imageUrl:
+          type: ["string", "null"]
+          description: Representative image URL for the trend
+        articleCount:
+          type: ["integer", "null"]
+          description: Number of related articles found
+        fetchedAt:
+          type: string
+          description: ISO timestamp when this trend was fetched
+
+    TrendsResponse:
+      type: object
+      required:
+        - trends
+        - fetchedAt
+        - totalCount
+      properties:
+        trends:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrendingTag"
+        fetchedAt:
+          type: string
+          description: ISO timestamp of this fetch
+        totalCount:
+          type: integer
+          description: Total number of trends found
+
+    RelatedArticle:
+      type: object
+      required:
+        - title
+        - url
+        - source
+        - publishedAt
+      properties:
+        title:
+          type: string
+        titleHi:
+          type: ["string", "null"]
+        url:
+          type: string
+        source:
+          type: string
+        publishedAt:
+          type: string
+        imageUrl:
+          type: ["string", "null"]
+        snippet:
+          type: ["string", "null"]
+        snippetHi:
+          type: ["string", "null"]
+
+    TrendDetail:
+      type: object
+      required:
+        - trend
+        - articles
+        - aiSummaryHi
+        - aiSummaryEn
+      properties:
+        trend:
+          $ref: "#/components/schemas/TrendingTag"
+        articles:
+          type: array
+          items:
+            $ref: "#/components/schemas/RelatedArticle"
+        aiSummaryHi:
+          type: string
+          description: AI-generated summary of the trend in Hindi
+        aiSummaryEn:
+          type: string
+          description: AI-generated summary of the trend in English
+        relatedTags:
+          type: array
+          items:
+            type: string
+          description: Related trending tags
+
+    CategoryCount:
+      type: object
+      required:
+        - category
+        - categoryHi
+        - count
+      properties:
+        category:
+          type: string
+        categoryHi:
+          type: string
+        count:
+          type: integer
+
+    CategoriesResponse:
+      type: object
+      required:
+        - categories
+      properties:
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/CategoryCount"
+
+    TrendsSummary:
+      type: object
+      required:
+        - topTrend
+        - totalTrends
+        - hotCategories
+        - lastUpdated
+      properties:
+        topTrend:
+          $ref: "#/components/schemas/TrendingTag"
+        totalTrends:
+          type: integer
+        hotCategories:
+          type: array
+          items:
+            type: string
+        lastUpdated:
+          type: string

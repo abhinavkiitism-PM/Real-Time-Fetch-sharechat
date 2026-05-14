@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "ShareChat Trending Tags"
+version = "1.0.0"
+id = "artifacts/sharechat-trends"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24502
+
+[services.development]
+run = "pnpm --filter @workspace/sharechat-trends run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/sharechat-trends", "run", "build" ]
+publicDir = "artifacts/sharechat-trends/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24502"
+BASE_PATH = "/"
