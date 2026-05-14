@@ -1,0 +1,91 @@
+ShareChat is India’s leading social media platform, purpose-built for Bharat.
+We have a strong presence across multiple Indian languages (14+), and have built a deep
+cultural connection through hyperlocal, festival-driven, devotional, entertainment, and
+trend-based content. ShareChat pioneered the language-first social network model in
+India, enabling millions of users to consume and create content in their native languages
+
+This is the case study for a role of APM at ShareChat and below are the two problem
+statements that you have to work on.
+General Instructions:
+● Use the product extensively before attempting the assignment.
+● You may ask for additional data if required.
+● If data is unavailable, clearly state and justify your assumptions.
+● Focus on structured thinking, clarity, and feasibility over big but vague ideas.
+
+Context:
+On the ShareChat feed, Trending Tags are one of the most important entry points into content.
+They tell users what India is talking about right now and route them into the specific content
+they'll most want to engage with.
+Today, surfacing trending tags well requires a mix of signals — what people are searching for,
+what's spiking in posts and views, what's breaking in the news, what's going viral on other
+platforms. Curating this manually doesn't scale.
+We want a system that does it automatically.
+
+Your Task:
+You need to build two things:
+Part 1 — The Trending Tags System
+A system that automatically identifies what's trending in India today and outputs a ranked
+list of trending topics/tags suitable for display on the ShareChat feed.
+On every invocation, the system should return something like below but in hindi language:
+
+None
+1. #IndiaVsAustralia — cricket match trending on sports news + social
+2. #MumbaiRains — weather event, high local engagement
+3. #Diwali2026 — festival, rising search volume
+4. #RBIRepoRateCut — finance news, mainstream coverage
+5. #StrangerThings5 — entertainment, OTT release today
+...
+
+Each trending tag should come with enough metadata to power the app UI — a short
+human-readable description, a category (sports / news / entertainment / etc.), a rough "heat"
+score, and where the signal came from.
+
+Part 2 — The App Prototype
+A working prototype of how trending tags would appear in the ShareChat app, where:
+- The trending tags are visibly surfaced in a feed-like UI
+- Users can tap on a tag to go into a trend detail view
+- The UX is genuinely thought through — not a default list view
+This is the part where we'll judge your product and UX sense most directly. The prototype must
+be clickable and functional (not a static mockup).
+Bonus (optional): Inside the trend detail view, show one piece of content related to the trend —
+a post, image, short text snippet, AI-generated summary, or even a short video. This is explicitly
+not required.
+
+Deliverables:
+You must submit four things:
+1. A working, hosted prototype — shareable via a URL. Anyone with the link should be
+able to open it, see the trending tags, tap on them, and see the detailed view.
+2. A public GitHub repository with all your code and a clear README.
+3. A short write-up (max 2 pages, in the README) covering:
+- How your system decides what's trending — what sources, what logic, what
+weights, what filters
+- A workflow diagram of the pipeline — boxes and arrows, showing how data
+moves from raw sources to final ranked tags
+- For each stage: which model, API, or technique you used and why
+
+- UX rationale — why you designed the trending tags the way you did. What you
+optimised for, what you considered and rejected.
+- What you'd build next with 4 more weeks
+4. A 2-minute Loom (or similar) video walkthrough where you show the prototype
+working and talk through your workflow diagram. We watch this before opening your
+code — treat it as your pitch.
+Constraints & Ground Rules:
+- Output: At least 10 ranked trending tags per invocation, each with a short description
+and a category.
+- Freshness: Tags must reflect what's trending on the day the tool is opened — not
+cached from build time.
+- Geography / audience: Trends must be relevant to an Indian, Hindi-speaking audience.
+Global tech news is fine when genuinely viral in India; obscure foreign stories are not.
+- UX: The prototype should feel mobile-native. A desktop-only layout will count against
+you. Mobile web (responsive) is fine.
+- Time: We expect this to take roughly 10–14 hours of focused work.
+- Use GenAI to build it: You are explicitly encouraged to use Claude, ChatGPT, Cursor,
+Lovable, v0, Replit Agent, etc. to build both the system and the prototype. Be honest
+about what you used in the write-up.
+
+Please submit with -
+1. The hosted prototype URL
+2. The GitHub repo URL
+3. The Loom (or similar) walkthrough URL
+4. One screenshot of the trending tags list from a recent invocation (so we have something
+to review even if the prototype is temporarily down)
