@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { prewarmCache } from "./lib/trends-pipeline";
 
 const rawPort = process.env["PORT"];
 
@@ -22,4 +23,7 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+
+  // Pre-warm cache in background so first user request is instant
+  prewarmCache().catch((e) => logger.warn({ err: e }, "Prewarm error"));
 });

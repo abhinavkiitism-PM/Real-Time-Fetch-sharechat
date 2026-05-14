@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import Home from "@/pages/Home";
 import TrendDetail from "@/pages/TrendDetail";
+import { LangProvider } from "@/context/LangContext";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -29,14 +30,16 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-          <div className="bg-background min-h-[100dvh] flex justify-center">
-            <div className="w-full max-w-[480px] bg-background shadow-2xl relative min-h-[100dvh]">
-              <Router />
+        <LangProvider>
+          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+            <div className="bg-background min-h-[100dvh] flex justify-center">
+              <div className="w-full max-w-[480px] bg-background shadow-2xl relative min-h-[100dvh]">
+                <Router />
+              </div>
             </div>
-          </div>
-        </WouterRouter>
-        <Toaster />
+          </WouterRouter>
+          <Toaster />
+        </LangProvider>
       </TooltipProvider>
     </QueryClientProvider>
   );

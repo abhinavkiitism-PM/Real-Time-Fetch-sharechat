@@ -1,11 +1,14 @@
 import OpenAI from "openai";
 import { logger } from "./logger";
 import type { NewsDataArticle } from "./newsdata";
+import type { GoogleTrendItem } from "./google-trends";
 
-const openai = new OpenAI({
-  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL ?? "https://api.openai.com/v1",
-  apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY ?? "no-key",
+const openrouter = new OpenAI({
+  baseURL: process.env.AI_INTEGRATIONS_OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+  apiKey: process.env.AI_INTEGRATIONS_OPENROUTER_API_KEY ?? "no-key",
 });
+
+const MODEL = "google/gemini-3-flash-preview";
 
 export interface RankedTrend {
   id: string;
@@ -38,57 +41,90 @@ const CATEGORY_MAP_HI: Record<string, string> = {
   other: "अन्य",
 };
 
-function mapCategory(newsCategory: string): { category: string; categoryHi: string } {
-  const c = newsCategory?.toLowerCase() ?? "other";
-  const map: Record<string, string> = {
-    sports: "sports",
-    entertainment: "entertainment",
-    politics: "politics",
-    business: "business",
-    technology: "technology",
-    health: "health",
-    science: "science",
-    crime: "crime",
-    world: "world",
-    environment: "weather",
-    food: "other",
-    tourism: "other",
-    education: "other",
-    lifestyle: "entertainment",
-    top: "other",
-  };
-  const slug = map[c] ?? "other";
-  return { category: slug, categoryHi: CATEGORY_MAP_HI[slug] ?? "अन्य" };
-}
+const emitTrendingTagsTool: OpenAI.Chat.ChatCompletionTool = {
+  type: "function",
+  function: {
+    name: "emit_trending_tags",
+    description: "Emit ranked trending topics for ShareChat India feed",
+    parameters: {
+      type: "object",
+      required: ["trends"],
+      properties: {
+        trends: {
+          type: "array",
+          minItems: 20,
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: [
+              "id", "tagHi", "tagEn", "descriptionHi", "descriptionEn",
+              "category", "heatScore", "sources", "articleCount"
+            ],
+            properties: {
+              id: { type: "string", description: "URL-safe slug" },
+              tagHi: { type: "string", description: "Hindi Devanagari hashtag e.g. #भारतक्रिकेट" },
+              tagEn: { type: "string", description: "English hashtag e.g. #IndiaCricket" },
+              descriptionHi: { type: "string", description: "Hindi description max 120 chars" },
+              descriptionEn: { type: "string", description: "English description max 120 chars" },
+              category: {
+                type: "string",
+                enum: ["sports", "entertainment", "politics", "business", "technology", "religion", "weather", "crime", "health", "science", "world", "other"]
+              },
+              heatScore: { type: "number", minimum: 10, maximum: 100 },
+              sources: {
+                type: "array",
+                items: { type: "string", enum: ["news", "social", "search"] }
+              },
+              imageUrl: { type: ["string", "null"] },
+              articleCount: { type: "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+};
 
-export async function rankTrendsWithAI(articles: NewsDataArticle[]): Promise<RankedTrend[]> {
-  if (articles.length === 0) return getFallbackTrends();
+export async function rankTrendsWithAI(
+  articles: NewsDataArticle[],
+  googleTrends: GoogleTrendItem[]
+): Promise<RankedTrend[]> {
+  if (articles.length === 0 && googleTrends.length === 0) return getFallbackTrends();
 
-  // Compress articles — only title + category + image for smaller prompt
-  const articleSummaries = articles
+  const newsLines = articles
     .slice(0, 40)
-    .map((a, i) => `${i+1}. [${a.category?.[0] ?? "top"}] ${a.title}${a.image_url ? " [img]" : ""}`);
+    .map((a, i) => `N${i + 1}. [${a.category?.[0] ?? "top"}] ${a.title}`);
 
-  const prompt = `You are a trending topics analyst for ShareChat India. Analyze these Indian news headlines and identify 12 TOP TRENDING TOPICS for Hindi-speaking Indians today.
+  const gTrendLines = googleTrends
+    .slice(0, 25)
+    .map((g, i) => `G${i + 1}. ${g.title} (${g.approxTraffic} searches)${g.relatedQueries.length ? " | related: " + g.relatedQueries.join(", ") : ""}`);
 
-HEADLINES:
-${articleSummaries.join("\n")}
+  const prompt = `You are a trending topics analyst for ShareChat India (Hindi-first social platform).
 
-Return a raw JSON array (no markdown) with exactly 12 objects:
-[{"id":"slug","tagHi":"#देवनागरी","tagEn":"#English","descriptionHi":"हिंदी विवरण","descriptionEn":"English description","category":"sports|entertainment|politics|business|technology|religion|weather|crime|health|other","categoryHi":"खेल","heatScore":85,"rank":1,"sources":["news"],"imageUrl":null,"articleCount":3}]
+NEWSDATA.IO ARTICLES (India, today):
+${newsLines.join("\n")}
 
-Rules: rank by heatScore desc, top trend ~90, last ~45, genuine Devanagari hashtags, India-relevant topics only.`;
+GOOGLE TRENDS INDIA (daily, by search volume):
+${gTrendLines.join("\n")}
+
+Merge both signal sources. Deduplicate overlapping topics. Produce exactly 20 trending topics ranked by heatScore (90→30). Prioritize: cricket/IPL, Bollywood, politics, national events. Use genuine Devanagari script for Hindi hashtags. Call emit_trending_tags with the results.`;
 
   try {
-    const response = await openai.chat.completions.create({
-      model: "gpt-5-mini",
+    const response = await openrouter.chat.completions.create({
+      model: MODEL,
       messages: [{ role: "user", content: prompt }],
-      max_completion_tokens: 6000,
+      tools: [emitTrendingTagsTool],
+      tool_choice: { type: "function", function: { name: "emit_trending_tags" } },
+      max_tokens: 8192,
     });
 
-    const raw = response.choices[0]?.message?.content ?? "[]";
-    const cleaned = raw.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
-    const trends = JSON.parse(cleaned) as RankedTrend[];
+    const toolCall = response.choices[0]?.message?.tool_calls?.[0];
+    if (!toolCall || toolCall.function.name !== "emit_trending_tags") {
+      throw new Error("No tool call returned");
+    }
+
+    const parsed = JSON.parse(toolCall.function.arguments) as { trends: RankedTrend[] };
+    const trends = parsed.trends;
 
     return trends
       .map((t, idx) => ({
@@ -96,8 +132,9 @@ Rules: rank by heatScore desc, top trend ~90, last ~45, genuine Devanagari hasht
         rank: idx + 1,
         fetchedAt: new Date().toISOString(),
         categoryHi: CATEGORY_MAP_HI[t.category] ?? "अन्य",
+        imageUrl: t.imageUrl ?? null,
       }))
-      .slice(0, 15);
+      .slice(0, 20);
   } catch (err) {
     logger.error({ err }, "AI ranking failed, using fallback");
     return getFallbackTrends();
@@ -110,41 +147,47 @@ export async function generateTrendSummary(
 ): Promise<{ summaryHi: string; summaryEn: string; relatedTags: string[] }> {
   const relevantArticles = articles.slice(0, 5).map((a) => ({
     title: a.title,
-    description: a.description?.slice(0, 300),
+    description: a.description?.slice(0, 200),
     source: a.source_name,
   }));
 
-  const prompt = `You are a journalist summarizing a trending topic for Indian audiences.
-
-Trend: ${trend.tagEn} (${trend.tagHi})
-Category: ${trend.category}
-Description: ${trend.descriptionEn}
-
-Related articles:
-${JSON.stringify(relevantArticles, null, 2)}
-
-Generate:
-1. A 2-3 sentence summary IN HINDI (Devanagari script) explaining what's happening and why it matters to Indians
-2. A 2-3 sentence summary IN ENGLISH
-3. 3-5 related hashtag suggestions in English
-
-Return JSON only:
-{
-  "summaryHi": "हिंदी सारांश...",
-  "summaryEn": "English summary...",
-  "relatedTags": ["#Tag1", "#Tag2", "#Tag3"]
-}`;
+  const summaryTool: OpenAI.Chat.ChatCompletionTool = {
+    type: "function",
+    function: {
+      name: "emit_summary",
+      description: "Emit bilingual trend summary",
+      parameters: {
+        type: "object",
+        required: ["summaryHi", "summaryEn", "relatedTags"],
+        properties: {
+          summaryHi: { type: "string", description: "2-3 sentence Hindi summary in Devanagari" },
+          summaryEn: { type: "string", description: "2-3 sentence English summary" },
+          relatedTags: { type: "array", items: { type: "string" }, description: "3-5 related English hashtags" }
+        }
+      }
+    }
+  };
 
   try {
-    const response = await openai.chat.completions.create({
-      model: "gpt-5-mini",
-      messages: [{ role: "user", content: prompt }],
-      max_completion_tokens: 800,
+    const response = await openrouter.chat.completions.create({
+      model: MODEL,
+      messages: [{
+        role: "user",
+        content: `Summarize this trending India topic for ShareChat users.
+
+Trend: ${trend.tagEn} (${trend.tagHi}) — ${trend.descriptionEn}
+Articles: ${JSON.stringify(relevantArticles)}
+
+Call emit_summary with 2-3 sentence Hindi summary (Devanagari), 2-3 sentence English summary, and 3-5 related English hashtags.`
+      }],
+      tools: [summaryTool],
+      tool_choice: { type: "function", function: { name: "emit_summary" } },
+      max_tokens: 8192,
     });
 
-    const raw = response.choices[0]?.message?.content ?? "{}";
-    const cleaned = raw.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
-    return JSON.parse(cleaned);
+    const toolCall = response.choices[0]?.message?.tool_calls?.[0];
+    if (!toolCall) throw new Error("No tool call");
+    return JSON.parse(toolCall.function.arguments) as { summaryHi: string; summaryEn: string; relatedTags: string[] };
   } catch (err) {
     logger.error({ err }, "Summary generation failed");
     return {
@@ -157,51 +200,12 @@ Return JSON only:
 
 function getFallbackTrends(): RankedTrend[] {
   const now = new Date().toISOString();
-  return [
-    {
-      id: "india-cricket",
-      tagHi: "#भारतीयक्रिकेट",
-      tagEn: "#IndianCricket",
-      descriptionHi: "भारतीय क्रिकेट टीम का जबरदस्त प्रदर्शन जारी",
-      descriptionEn: "Indian cricket team continues dominant performance",
-      category: "sports",
-      categoryHi: "खेल",
-      heatScore: 92,
-      rank: 1,
-      sources: ["news", "social"],
-      imageUrl: null,
-      articleCount: 12,
-      fetchedAt: now,
-    },
-    {
-      id: "bollywood-release",
-      tagHi: "#बॉलीवुड",
-      tagEn: "#Bollywood",
-      descriptionHi: "बड़ी बॉलीवुड फिल्म का बॉक्स ऑफिस पर धमाका",
-      descriptionEn: "Bollywood blockbuster sets box office records",
-      category: "entertainment",
-      categoryHi: "मनोरंजन",
-      heatScore: 85,
-      rank: 2,
-      sources: ["news", "social", "search"],
-      imageUrl: null,
-      articleCount: 8,
-      fetchedAt: now,
-    },
-    {
-      id: "india-politics",
-      tagHi: "#भारतीयराजनीति",
-      tagEn: "#IndianPolitics",
-      descriptionHi: "संसद में बड़ी बहस, सभी की नजरें",
-      descriptionEn: "Major parliamentary debate draws national attention",
-      category: "politics",
-      categoryHi: "राजनीति",
-      heatScore: 78,
-      rank: 3,
-      sources: ["news"],
-      imageUrl: null,
-      articleCount: 6,
-      fetchedAt: now,
-    },
+  const fallbacks = [
+    { id: "ipl-2026", tagHi: "#आईपीएल2026", tagEn: "#IPL2026", descriptionHi: "आईपीएल 2026 के रोमांचक मैचों में दर्शकों की धूम", descriptionEn: "IPL 2026 matches electrify fans across India", category: "sports", heatScore: 92, sources: ["news", "search"], articleCount: 15 },
+    { id: "bollywood-box-office", tagHi: "#बॉलीवुड", tagEn: "#Bollywood", descriptionHi: "बड़ी बॉलीवुड फिल्म का बॉक्स ऑफिस पर धमाका", descriptionEn: "Bollywood blockbuster sets box office records", category: "entertainment", heatScore: 86, sources: ["news", "social"], articleCount: 10 },
+    { id: "india-politics", tagHi: "#भारतीयराजनीति", tagEn: "#IndianPolitics", descriptionHi: "संसद में बड़ी बहस, सभी की नजरें", descriptionEn: "Major parliamentary debate draws national attention", category: "politics", heatScore: 80, sources: ["news"], articleCount: 8 },
+    { id: "india-economy", tagHi: "#भारतअर्थव्यवस्था", tagEn: "#IndiaEconomy", descriptionHi: "भारत की अर्थव्यवस्था में नई उम्मीद", descriptionEn: "India's economy shows strong growth signals", category: "business", heatScore: 74, sources: ["news"], articleCount: 6 },
+    { id: "india-tech", tagHi: "#टेकइंडिया", tagEn: "#TechIndia", descriptionHi: "भारत में टेक स्टार्टअप की नई लहर", descriptionEn: "India's tech startup ecosystem booms", category: "technology", heatScore: 68, sources: ["news", "search"], articleCount: 5 },
   ];
+  return fallbacks.map((f, i) => ({ ...f, rank: i + 1, imageUrl: null, fetchedAt: now, categoryHi: CATEGORY_MAP_HI[f.category] ?? "अन्य" }));
 }

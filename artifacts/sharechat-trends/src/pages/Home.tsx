@@ -8,13 +8,15 @@ import { HomeSkeleton } from "@/components/Skeletons";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
+import { useLang } from "@/context/LangContext";
 
 export default function Home() {
   const [selectedCategory, setSelectedCategory] = useState<string | undefined>();
   const queryClient = useQueryClient();
-  
+  const { lang, toggle } = useLang();
+
   const { data: categoriesData } = useGetTrendCategories();
-  
+
   const { data: trendsData, isLoading, isError, refetch, isRefetching } = useGetTrends({
     lang: "both",
     limit: 20,
@@ -26,6 +28,7 @@ export default function Home() {
   });
 
   const handleRefresh = () => {
+    void queryClient.invalidateQueries();
     refetch();
   };
 
@@ -41,44 +44,62 @@ export default function Home() {
           </div>
           <div>
             <h1 className="font-bold text-xl sm:text-2xl tracking-tight leading-none">
-              Trends
+              {lang === "hi" ? "ट्रेंड्स" : "Trends"}
             </h1>
             <p className="text-primary-foreground/80 text-[10px] sm:text-xs font-medium uppercase tracking-widest mt-0.5">
-              Live Pulse of India
+              {lang === "hi" ? "भारत की धड़कन" : "Live Pulse of India"}
             </p>
           </div>
         </div>
-        
-        <Button 
-          variant="ghost" 
-          size="icon" 
-          className="text-primary-foreground hover:bg-white/20 hover:text-white rounded-full transition-colors active:scale-95"
-          onClick={handleRefresh}
-          disabled={isRefetching || isLoading}
-          data-testid="button-refresh"
-        >
-          <RefreshCcw className={`w-5 h-5 ${isRefetching ? 'animate-spin' : ''}`} />
-        </Button>
+
+        <div className="flex items-center gap-1">
+          {/* Language Toggle */}
+          <button
+            onClick={toggle}
+            className="flex items-center bg-white/15 hover:bg-white/25 active:scale-95 transition-all rounded-full px-3 py-1.5 text-xs font-bold text-primary-foreground border border-white/20 gap-1.5 select-none"
+            aria-label="Toggle language"
+          >
+            <span className={lang === "hi" ? "opacity-100" : "opacity-50"}>हि</span>
+            <span className="opacity-30">/</span>
+            <span className={lang === "en" ? "opacity-100" : "opacity-50"}>EN</span>
+          </button>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-primary-foreground hover:bg-white/20 hover:text-white rounded-full transition-colors active:scale-95"
+            onClick={handleRefresh}
+            disabled={isRefetching || isLoading}
+            data-testid="button-refresh"
+          >
+            <RefreshCcw className={`w-5 h-5 ${isRefetching ? 'animate-spin' : ''}`} />
+          </Button>
+        </div>
       </header>
 
       {/* Category Filter */}
-      <CategoryFilter 
+      <CategoryFilter
         categories={categories}
         selectedCategory={selectedCategory}
         onSelect={setSelectedCategory}
+        lang={lang}
       />
 
       {/* Main Content */}
       <main className="flex-1 p-3 sm:p-4 pb-20">
-        
+
         {/* Status bar */}
         {!isLoading && trendsData && (
           <div className="flex justify-between items-center mb-4 px-1">
             <p className="text-xs sm:text-sm font-medium text-muted-foreground">
-              Showing <span className="text-foreground font-bold">{trendsData.trends.length}</span> trends
+              {lang === "hi" ? (
+                <><span className="text-foreground font-bold">{trendsData.trends.length}</span> ट्रेंड्स</>
+              ) : (
+                <>Showing <span className="text-foreground font-bold">{trendsData.trends.length}</span> trends</>
+              )}
             </p>
             <p className="text-[10px] sm:text-xs text-muted-foreground flex items-center gap-1">
-              Updated {format(new Date(trendsData.fetchedAt), "HH:mm")}
+              {lang === "hi" ? "अपडेट" : "Updated"} {format(new Date(trendsData.fetchedAt), "HH:mm")}
             </p>
           </div>
         )}
@@ -90,12 +111,14 @@ export default function Home() {
             <div className="w-16 h-16 bg-destructive/10 text-destructive rounded-full flex items-center justify-center mb-4">
               <Activity className="w-8 h-8" />
             </div>
-            <h3 className="text-lg font-bold mb-2">Couldn't load trends</h3>
+            <h3 className="text-lg font-bold mb-2">
+              {lang === "hi" ? "ट्रेंड्स लोड नहीं हो सके" : "Couldn't load trends"}
+            </h3>
             <p className="text-muted-foreground text-sm mb-6 max-w-[250px]">
-              We're having trouble fetching the latest topics right now.
+              {lang === "hi" ? "अभी ताज़े टॉपिक लाने में समस्या है।" : "We're having trouble fetching the latest topics right now."}
             </p>
             <Button onClick={handleRefresh} data-testid="button-retry-home" className="rounded-full px-8">
-              Try Again
+              {lang === "hi" ? "फिर कोशिश करें" : "Try Again"}
             </Button>
           </div>
         ) : trendsData?.trends.length === 0 ? (
@@ -103,23 +126,25 @@ export default function Home() {
             <div className="w-16 h-16 bg-muted text-muted-foreground rounded-full flex items-center justify-center mb-4">
               <Activity className="w-8 h-8" />
             </div>
-            <h3 className="text-lg font-bold mb-2 text-foreground">No trends found</h3>
+            <h3 className="text-lg font-bold mb-2 text-foreground">
+              {lang === "hi" ? "कोई ट्रेंड नहीं मिला" : "No trends found"}
+            </h3>
             <p className="text-muted-foreground text-sm mb-6 max-w-[250px]">
-              Check back later for new trending topics in this category.
+              {lang === "hi" ? "इस श्रेणी में बाद में देखें।" : "Check back later for new trending topics in this category."}
             </p>
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               onClick={() => setSelectedCategory(undefined)}
               className="rounded-full"
             >
-              View All Trends
+              {lang === "hi" ? "सभी देखें" : "View All Trends"}
             </Button>
           </div>
         ) : (
           <div className="space-y-3 sm:space-y-4">
             <AnimatePresence mode="popLayout">
               {trendsData?.trends.map((trend, idx) => (
-                <TrendCard key={trend.id} trend={trend} index={idx} />
+                <TrendCard key={trend.id} trend={trend} index={idx} lang={lang} />
               ))}
             </AnimatePresence>
           </div>

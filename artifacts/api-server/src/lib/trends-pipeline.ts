@@ -3,9 +3,11 @@ import { trendCacheTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger";
 import { fetchIndiaLatestNews, fetchNewsByKeyword, type NewsDataArticle } from "./newsdata";
+import { fetchGoogleTrendsIndia } from "./google-trends";
 import { rankTrendsWithAI, generateTrendSummary, type RankedTrend } from "./ai-ranker";
 
-const CACHE_TTL_MINUTES = 15; // Refresh every 15 minutes for real-time feel
+const CACHE_TTL_MINUTES = 15;
+const MAIN_CACHE_KEY = "trends:all:both";
 
 interface CachedTrendsData {
   trends: RankedTrend[];
@@ -27,7 +29,6 @@ async function getCached<T>(key: string): Promise<T | null> {
       .select()
       .from(trendCacheTable)
       .where(eq(trendCacheTable.cacheKey, key));
-
     if (!row) return null;
     if (new Date(row.expiresAt) < new Date()) return null;
     return row.data as T;
@@ -51,30 +52,26 @@ async function setCache(key: string, data: unknown, ttlMinutes: number): Promise
   }
 }
 
-export async function fetchTrendingTags(params: {
-  limit?: number;
-  category?: string;
-  lang?: string;
-}): Promise<CachedTrendsData> {
-  const cacheKey = `trends:${params.category ?? "all"}:${params.lang ?? "both"}`;
-  const cached = await getCached<CachedTrendsData>(cacheKey);
-  if (cached) {
-    logger.info({ cacheKey }, "Returning cached trends");
-    return cached;
-  }
+async function fetchAndRankFresh(): Promise<CachedTrendsData> {
+  logger.info("Fetching fresh signals from NewsData.io + Google Trends");
 
-  logger.info("Fetching fresh trending data from NewsData.io");
+  // Fetch NewsData (sequential — free plan rate limit) and Google Trends RSS in parallel
+  const [googleTrends, ...newsResults] = await Promise.all([
+    fetchGoogleTrendsIndia(),
+    fetchIndiaLatestNews({ category: "top", size: 10 }),
+    // small delay shims handled per-call below
+  ]);
 
-  // Fetch sequentially to avoid rate limits — free plan is strict
-  const categories = ["top", "sports", "entertainment", "politics"];
-  const allArticles: NewsDataArticle[] = [];
+  // Remaining NewsData categories sequentially after the first parallel fetch
+  const categories = ["sports", "entertainment", "politics"];
+  const allArticles: NewsDataArticle[] = [...(newsResults[0] ?? [])];
   for (const cat of categories) {
+    await new Promise((r) => setTimeout(r, 300));
     const articles = await fetchIndiaLatestNews({ category: cat, size: 10 });
     allArticles.push(...articles);
-    // Small delay between requests to avoid 429
-    await new Promise((r) => setTimeout(r, 300));
   }
-  // Remove duplicates by article_id
+
+  // Deduplicate by article_id
   const seen = new Set<string>();
   const uniqueArticles = allArticles.filter((a) => {
     if (seen.has(a.article_id)) return false;
@@ -82,27 +79,68 @@ export async function fetchTrendingTags(params: {
     return true;
   });
 
-  logger.info({ count: uniqueArticles.length }, "Fetched articles from NewsData");
+  logger.info({ newsCount: uniqueArticles.length, googleCount: googleTrends.length }, "Signals merged");
 
-  const ranked = await rankTrendsWithAI(uniqueArticles);
-
-  // Filter by category if requested
-  let filtered = ranked;
-  if (params.category && params.category !== "all") {
-    filtered = ranked.filter((t) => t.category === params.category);
-  }
-
-  const limit = params.limit ?? 15;
-  const trends = filtered.slice(0, limit);
+  const ranked = await rankTrendsWithAI(uniqueArticles, googleTrends);
 
   const data: CachedTrendsData = {
-    trends,
+    trends: ranked,
     fetchedAt: new Date().toISOString(),
-    totalCount: filtered.length,
+    totalCount: ranked.length,
   };
 
-  await setCache(cacheKey, data, CACHE_TTL_MINUTES);
+  await setCache(MAIN_CACHE_KEY, data, CACHE_TTL_MINUTES);
+  logger.info({ count: ranked.length }, "Trends cached");
   return data;
+}
+
+/** Pre-warm the cache on server startup so the first user request is instant. */
+export async function prewarmCache(): Promise<void> {
+  const cached = await getCached<CachedTrendsData>(MAIN_CACHE_KEY);
+  if (cached) {
+    logger.info("Cache already warm — skipping prewarm");
+    return;
+  }
+  logger.info("Pre-warming trends cache...");
+  try {
+    await fetchAndRankFresh();
+  } catch (err) {
+    logger.warn({ err }, "Prewarm failed — first request will trigger fresh fetch");
+  }
+}
+
+export async function fetchTrendingTags(params: {
+  limit?: number;
+  category?: string;
+  lang?: string;
+}): Promise<CachedTrendsData> {
+  // Always use the single shared cache key for the full 20-trend set
+  const cached = await getCached<CachedTrendsData>(MAIN_CACHE_KEY);
+  if (cached) {
+    logger.info("Returning cached trends");
+    let filtered = cached.trends;
+    if (params.category && params.category !== "all") {
+      filtered = filtered.filter((t) => t.category === params.category);
+    }
+    return {
+      trends: filtered.slice(0, params.limit ?? 20),
+      fetchedAt: cached.fetchedAt,
+      totalCount: filtered.length,
+    };
+  }
+
+  const data = await fetchAndRankFresh();
+
+  let filtered = data.trends;
+  if (params.category && params.category !== "all") {
+    filtered = filtered.filter((t) => t.category === params.category);
+  }
+
+  return {
+    trends: filtered.slice(0, params.limit ?? 20),
+    fetchedAt: data.fetchedAt,
+    totalCount: filtered.length,
+  };
 }
 
 export async function fetchTrendDetail(trendId: string, lang?: string): Promise<CachedDetailData | null> {
@@ -110,16 +148,12 @@ export async function fetchTrendDetail(trendId: string, lang?: string): Promise<
   const cached = await getCached<CachedDetailData>(cacheKey);
   if (cached) return cached;
 
-  // First get the trend from the trends cache
   const trendsData = await fetchTrendingTags({ lang });
   const trend = trendsData.trends.find((t) => t.id === trendId);
   if (!trend) return null;
 
-  // Fetch related articles
   const searchQuery = trend.tagEn.replace("#", "");
   const articles = await fetchNewsByKeyword(searchQuery, 10);
-
-  // Generate AI summary
   const { summaryHi, summaryEn, relatedTags } = await generateTrendSummary(trend, articles);
 
   const data: CachedDetailData = {
@@ -141,7 +175,6 @@ export async function fetchCategories(): Promise<Array<{ category: string; categ
 
   const trendsData = await fetchTrendingTags({});
   const categoryMap: Record<string, { categoryHi: string; count: number }> = {};
-
   for (const trend of trendsData.trends) {
     if (!categoryMap[trend.category]) {
       categoryMap[trend.category] = { categoryHi: trend.categoryHi, count: 0 };
@@ -162,7 +195,6 @@ export async function fetchCategories(): Promise<Array<{ category: string; categ
 export async function fetchTrendsSummary() {
   const trendsData = await fetchTrendingTags({});
   const topTrend = trendsData.trends[0];
-
   const catCounts: Record<string, number> = {};
   for (const t of trendsData.trends) {
     catCounts[t.category] = (catCounts[t.category] ?? 0) + 1;
