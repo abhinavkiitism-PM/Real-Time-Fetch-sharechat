@@ -7,6 +7,7 @@ import { fetchGoogleTrendsIndia } from "./google-trends";
 import { rankTrendsWithAI, generateTrendSummary, type RankedTrend } from "./ai-ranker";
 
 const CACHE_TTL_MINUTES = 15;
+const DETAIL_CACHE_TTL_MINUTES = 60; // details survive 4× main cache rotations
 const MAIN_CACHE_KEY = "trends:all:both";
 
 interface CachedTrendsData {
@@ -21,6 +22,11 @@ interface CachedDetailData {
   aiSummaryHi: string;
   aiSummaryEn: string;
   relatedTags: string[];
+}
+
+/** Cached articles only — stored during main pipeline, no AI summary yet */
+interface CachedArticlesData {
+  articles: NewsDataArticle[];
 }
 
 async function getCached<T>(key: string): Promise<T | null> {
@@ -52,19 +58,58 @@ async function setCache(key: string, data: unknown, ttlMinutes: number): Promise
   }
 }
 
+/**
+ * Given a trend, find the best articles for it from the already-fetched pool.
+ * Falls back to a keyword search if the pool has nothing useful.
+ */
+async function resolveArticlesForTrend(
+  trend: RankedTrend,
+  articlePool: NewsDataArticle[],
+  preAssignedIndices: number[]
+): Promise<NewsDataArticle[]> {
+  // 1. Use AI-assigned article indices from the ranking step
+  if (preAssignedIndices.length > 0) {
+    const assigned = preAssignedIndices
+      .map((i) => articlePool[i])
+      .filter(Boolean);
+    if (assigned.length >= 1) return assigned;
+  }
+
+  // 2. Keyword match against the pool using ID words + description keywords
+  const idWords = trend.id.replace(/_/g, " ").toLowerCase();
+  const descWords = trend.descriptionEn.toLowerCase().split(/\s+/).slice(0, 5).join(" ");
+  const combined = `${idWords} ${descWords}`;
+
+  const keywords = combined
+    .replace(/[#\-_]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 3);
+
+  const matched = articlePool.filter((a) => {
+    const title = a.title.toLowerCase();
+    return keywords.some((kw) => title.includes(kw));
+  });
+
+  if (matched.length >= 1) return matched.slice(0, 8);
+
+  // 3. Fallback: NewsData keyword search using the trend description
+  const query = trend.id.replace(/_/g, " ").slice(0, 40);
+  const fetched = await fetchNewsByKeyword(query, 8);
+  return fetched;
+}
+
 async function fetchAndRankFresh(): Promise<CachedTrendsData> {
   logger.info("Fetching fresh signals from NewsData.io + Google Trends");
 
-  // Fetch NewsData (sequential — free plan rate limit) and Google Trends RSS in parallel
-  const [googleTrends, ...newsResults] = await Promise.all([
+  // Google Trends RSS + first NewsData category in parallel
+  const [googleTrends, topArticles] = await Promise.all([
     fetchGoogleTrendsIndia(),
     fetchIndiaLatestNews({ category: "top", size: 10 }),
-    // small delay shims handled per-call below
   ]);
 
-  // Remaining NewsData categories sequentially after the first parallel fetch
+  // Remaining NewsData categories sequentially (free plan rate limit)
   const categories = ["sports", "entertainment", "politics"];
-  const allArticles: NewsDataArticle[] = [...(newsResults[0] ?? [])];
+  const allArticles: NewsDataArticle[] = [...topArticles];
   for (const cat of categories) {
     await new Promise((r) => setTimeout(r, 300));
     const articles = await fetchIndiaLatestNews({ category: cat, size: 10 });
@@ -81,7 +126,7 @@ async function fetchAndRankFresh(): Promise<CachedTrendsData> {
 
   logger.info({ newsCount: uniqueArticles.length, googleCount: googleTrends.length }, "Signals merged");
 
-  const ranked = await rankTrendsWithAI(uniqueArticles, googleTrends);
+  const { trends: ranked, articleMap } = await rankTrendsWithAI(uniqueArticles, googleTrends);
 
   const data: CachedTrendsData = {
     trends: ranked,
@@ -89,14 +134,50 @@ async function fetchAndRankFresh(): Promise<CachedTrendsData> {
     totalCount: ranked.length,
   };
 
-  // Cache the full batch AND each trend individually so detail lookups
-  // survive main-cache rotations (IDs change every 15 min with AI)
+  // Cache full batch + individual trend lookups
   await setCache(MAIN_CACHE_KEY, data, CACHE_TTL_MINUTES);
   await Promise.all(
-    ranked.map((t) => setCache(`trend:${t.id}`, t, CACHE_TTL_MINUTES * 4))
+    ranked.map((t) => setCache(`trend:${t.id}`, t, DETAIL_CACHE_TTL_MINUTES))
   );
+
+  // Pre-populate article caches for all 20 trends (no extra API calls for AI-assigned ones)
+  // This runs in the background so the response isn't blocked
+  void prePopulateArticleCaches(ranked, uniqueArticles, articleMap);
+
   logger.info({ count: ranked.length }, "Trends cached");
   return data;
+}
+
+/** Fire-and-forget: pre-fetch + cache articles for all 20 trends */
+async function prePopulateArticleCaches(
+  trends: RankedTrend[],
+  articlePool: NewsDataArticle[],
+  articleMap: Map<string, number[]>
+): Promise<void> {
+  logger.info("Pre-populating article caches for all trends");
+
+  for (const trend of trends) {
+    try {
+      // Skip if detail cache already exists (e.g. user already clicked)
+      const existingDetail = await getCached<CachedDetailData>(`detail:${trend.id}`);
+      if (existingDetail) continue;
+
+      const assigned = articleMap.get(trend.id) ?? [];
+      const articles = await resolveArticlesForTrend(trend, articlePool, assigned);
+
+      // Store articles cache — detail page reads this before generating AI summary
+      await setCache(`articles:${trend.id}`, { articles } satisfies CachedArticlesData, DETAIL_CACHE_TTL_MINUTES);
+
+      // Small delay between any fallback newsdata calls to respect rate limits
+      if (assigned.length === 0) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    } catch (err) {
+      logger.warn({ err, trendId: trend.id }, "Failed to pre-populate articles for trend");
+    }
+  }
+
+  logger.info("Article pre-population complete");
 }
 
 /** Pre-warm the cache on server startup so the first user request is instant. */
@@ -119,7 +200,6 @@ export async function fetchTrendingTags(params: {
   category?: string;
   lang?: string;
 }): Promise<CachedTrendsData> {
-  // Always use the single shared cache key for the full 20-trend set
   const cached = await getCached<CachedTrendsData>(MAIN_CACHE_KEY);
   if (cached) {
     logger.info("Returning cached trends");
@@ -149,12 +229,11 @@ export async function fetchTrendingTags(params: {
 }
 
 export async function fetchTrendDetail(trendId: string, lang?: string): Promise<CachedDetailData | null> {
-  const cacheKey = `detail:${trendId}`;
-  const cached = await getCached<CachedDetailData>(cacheKey);
+  // 1. Full detail cache (includes AI summary) — fastest path
+  const cached = await getCached<CachedDetailData>(`detail:${trendId}`);
   if (cached) return cached;
 
-  // Look in the main trends batch first; fall back to the per-trend cache
-  // (survives main-cache rotations where IDs change every 15 min)
+  // 2. Resolve the trend object
   const trendsData = await fetchTrendingTags({ lang });
   let trend = trendsData.trends.find((t) => t.id === trendId);
   if (!trend) {
@@ -162,8 +241,20 @@ export async function fetchTrendDetail(trendId: string, lang?: string): Promise<
   }
   if (!trend) return null;
 
-  const searchQuery = trend.tagEn.replace("#", "");
-  const articles = await fetchNewsByKeyword(searchQuery, 10);
+  // 3. Get articles — prefer pre-populated cache, fallback to live search
+  let articles: NewsDataArticle[] = [];
+  const cachedArticles = await getCached<CachedArticlesData>(`articles:${trendId}`);
+  if (cachedArticles && cachedArticles.articles.length > 0) {
+    articles = cachedArticles.articles;
+    logger.info({ trendId, count: articles.length }, "Using pre-populated articles");
+  } else {
+    // Fallback: search using readable query (ID words beat camelCase hashtag)
+    const query = trendId.replace(/_/g, " ").slice(0, 40);
+    articles = await fetchNewsByKeyword(query, 8);
+    logger.info({ trendId, count: articles.length }, "Fetched articles via keyword search");
+  }
+
+  // 4. Generate AI summary
   const { summaryHi, summaryEn, relatedTags } = await generateTrendSummary(trend, articles);
 
   const data: CachedDetailData = {
@@ -174,7 +265,7 @@ export async function fetchTrendDetail(trendId: string, lang?: string): Promise<
     relatedTags,
   };
 
-  await setCache(cacheKey, data, CACHE_TTL_MINUTES);
+  await setCache(`detail:${trendId}`, data, DETAIL_CACHE_TTL_MINUTES);
   return data;
 }
 
