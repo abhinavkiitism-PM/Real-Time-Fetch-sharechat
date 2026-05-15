@@ -89,7 +89,12 @@ async function fetchAndRankFresh(): Promise<CachedTrendsData> {
     totalCount: ranked.length,
   };
 
+  // Cache the full batch AND each trend individually so detail lookups
+  // survive main-cache rotations (IDs change every 15 min with AI)
   await setCache(MAIN_CACHE_KEY, data, CACHE_TTL_MINUTES);
+  await Promise.all(
+    ranked.map((t) => setCache(`trend:${t.id}`, t, CACHE_TTL_MINUTES * 4))
+  );
   logger.info({ count: ranked.length }, "Trends cached");
   return data;
 }
@@ -148,8 +153,13 @@ export async function fetchTrendDetail(trendId: string, lang?: string): Promise<
   const cached = await getCached<CachedDetailData>(cacheKey);
   if (cached) return cached;
 
+  // Look in the main trends batch first; fall back to the per-trend cache
+  // (survives main-cache rotations where IDs change every 15 min)
   const trendsData = await fetchTrendingTags({ lang });
-  const trend = trendsData.trends.find((t) => t.id === trendId);
+  let trend = trendsData.trends.find((t) => t.id === trendId);
+  if (!trend) {
+    trend = await getCached<RankedTrend>(`trend:${trendId}`) ?? undefined;
+  }
   if (!trend) return null;
 
   const searchQuery = trend.tagEn.replace("#", "");
