@@ -26,7 +26,7 @@ const categoryEmoji: Record<string, string> = {
 
 export function CategoryFilter({ categories, selectedCategory, onSelect, lang = "hi" }: CategoryFilterProps) {
   return (
-    <ScrollArea className="w-full whitespace-nowrap bg-background z-10 sticky top-[73px] border-b border-border/50">
+    <ScrollArea className="w-full whitespace-nowrap bg-background border-b border-border/50">
       <div className="flex w-max space-x-2 px-4 py-3">
         {/* All */}
         <button

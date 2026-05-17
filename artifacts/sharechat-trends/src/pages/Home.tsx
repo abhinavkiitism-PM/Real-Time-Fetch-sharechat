@@ -127,15 +127,15 @@ export default function Home() {
             )}
           </div>
         </div>
-      </header>
 
-      {/* Category Filter */}
-      <CategoryFilter
-        categories={categories}
-        selectedCategory={selectedCategory}
-        onSelect={setSelectedCategory}
-        lang={lang}
-      />
+        {/* Category Filter — inside sticky header, no gap */}
+        <CategoryFilter
+          categories={categories}
+          selectedCategory={selectedCategory}
+          onSelect={setSelectedCategory}
+          lang={lang}
+        />
+      </header>
 
       {/* Main Content */}
       <main className="flex-1 px-3 pt-3 pb-20">
