@@ -89,6 +89,7 @@ Tap any tag → a second server function re-fetches signals, finds the matching 
 **Decisions**:
 
 - **Hindi-first**: Devanagari hashtags & descriptions are primary; Roman hashtags are secondary (matches how ShareChat actually surfaces tags). Hind + Noto Sans Devanagari fonts loaded for legibility.
+- **Easy integratrion into current User Feed**: Multiple entry points on the main feed pafe, header and 1 in 4 post slot captured by a trending card
 - **Hero card for #1**: the top trend gets full visual weight (gradient, large type, heat bar). Ranks 2–N collapse into a compact list — mirrors the inverted-pyramid attention curve on mobile feeds.
 - **Heat bar, not just a number**: a pre-attentive visual lets users compare tag intensity at a glance.
 - **Category chips on a horizontal strip**: standard mobile pattern, lets users filter without leaving the feed. Each category has an emoji + Hindi label for instant recognition.
