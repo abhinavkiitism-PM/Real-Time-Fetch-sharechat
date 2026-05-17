@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useGetTrends, useGetTrendCategories, getGetTrendsQueryKey } from "@workspace/api-client-react";
-import { RefreshCcw, Activity } from "lucide-react";
+import { RefreshCcw, Activity, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CategoryFilter } from "@/components/CategoryFilter";
 import { TrendCard } from "@/components/TrendCard";
@@ -9,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
 import { useLang } from "@/context/LangContext";
+import { Link } from "wouter";
 
 export default function Home() {
   const [selectedCategory, setSelectedCategory] = useState<string | undefined>();
@@ -39,6 +40,11 @@ export default function Home() {
       {/* Header */}
       <header className="sticky top-0 z-20 bg-primary text-primary-foreground shadow-md px-4 py-3 sm:py-4 flex justify-between items-center">
         <div className="flex items-center gap-2">
+          <Link href="/">
+            <Button variant="ghost" size="icon" className="text-primary-foreground hover:bg-white/20 rounded-full -ml-1">
+              <ArrowLeft className="w-5 h-5" />
+            </Button>
+          </Link>
           <div className="bg-white/20 p-2 rounded-xl backdrop-blur-sm">
             <Activity className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
