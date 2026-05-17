@@ -32,10 +32,12 @@ export default function Feed() {
       <header className="sticky top-0 z-30 bg-background/95 backdrop-blur-xl border-b border-border/50 shadow-sm">
         <div className="flex items-center justify-between px-4 h-14">
           {/* Brand */}
-          <div className="flex items-center gap-1.5">
-            <div className="w-8 h-8 rounded-xl bg-primary flex items-center justify-center shadow-sm">
-              <span className="text-white font-black text-sm">SC</span>
-            </div>
+          <div className="flex items-center gap-2">
+            <img
+              src="/sharechat-logo.png"
+              alt="ShareChat"
+              className="w-9 h-9 rounded-xl object-cover shadow-sm"
+            />
             <span className="font-black text-lg tracking-tight text-foreground">
               Share<span className="text-primary">Chat</span>
             </span>
